@@ -1,0 +1,587 @@
+#+title: bleeDoomsManage --- Fully Pinned Substrate (Design & Implementation Plan)
+#+DATE: <2026-09-07 Mon>
+#+AUTHOR: Mohsen BANAN (design), drafted by Claude
+#+OPTIONS: toc:4
+#+STARTUP: overview
+
+* STATUS
+
+*NOT IMPLEMENTED. NOT SCHEDULED. NOT A MUST-HAVE FEATURE.*
+
+This is a design document only. Nothing described here exists in the scripts yet.
+It was written <2026-09-07 Mon> so the analysis behind it is not lost and so that a
+fresh implementer can build it from this document ALONE, without the conversation
+that produced it.
+
+Read [[*THE MODEL --- read this before anything else][THE MODEL]] first. If you
+implement the mechanism without understanding the model, you will pin the wrong
+things and destroy the value of the feature.
+
+* PURPOSE IN ONE PARAGRAPH
+
+blee is built on a substrate (emacs, doom, straight, and straight's recipe
+repositories) and carries a payload (blee's own ~31 elisp packages). The substrate
+must be STATIONARY so that regression rebuilds are meaningful; the payload must
+ROLL, because the payload is the thing being regression tested. Today the substrate
+is only partly pinned: emacs, tree-sitter and doom are pinned, but straight.el and
+the six recipe repositories still float. This document specifies a two-stage
+mechanism that captures and pins them.
+
+* THE MODEL --- read this before anything else
+
+** Substrate vs payload
+
+|-----------+-----------------------------------------------+----------------------|
+| Layer     | What                                          | Policy               |
+|-----------+-----------------------------------------------+----------------------|
+| SUBSTRATE | emacs source                                  | PIN (release tag)    |
+| SUBSTRATE | tree-sitter                                   | PIN (release tag)    |
+| SUBSTRATE | doom core                                     | PIN (commit, table)  |
+| SUBSTRATE | doom modules (git submodule)                  | PIN (transitive)     |
+| SUBSTRATE | doom's own package :pin declarations          | PIN (transitive)     |
+| SUBSTRATE | straight.el                                   | *NOT PINNED --- gap* |
+| SUBSTRATE | the 6 recipe repositories                     | *NOT PINNED --- gap* |
+|-----------+-----------------------------------------------+----------------------|
+| PAYLOAD   | blee's own packages (doom-base-blee3/packages.el) | *DO NOT PIN*     |
+|-----------+-----------------------------------------------+----------------------|
+
+** DO NOT PIN blee's own packages
+
+=doom-base-blee3/packages.el= contains ~31 =(package! ...)= declarations with ZERO
+=:pin=. That is *deliberate and correct*. Those packages (bbdb, org-ref, auctex,
+slime, calfw, org-msg, polymode, poly-org, eaf, org-recoll, engine-mode, elpy,
+keycast, guess-language, ...) are the ByStar-specific layer. They are the SUBJECT of
+regression testing. Pinning them would mean the regression rebuild tests a frozen
+snapshot and proves nothing.
+
+If you find yourself "fixing" the missing =:pin= entries in that file, STOP. You have
+misread the design.
+
+** What pinning the recipe repos does and does NOT do
+
+A recipe says WHERE a package lives and WHICH files to build --- it is metadata.
+
+- Pinning melpa FREEZES the metadata.
+- Pinning melpa does NOT freeze package content. straight still clones e.g. bbdb from
+  bbdb's own repo at its current HEAD, because blee's packages carry no =:pin=.
+
+So the payload keeps rolling while the resolution machinery stands still. That is
+exactly the intent. Write this down anywhere it might be misread, or someone will
+later conclude that pinning recipes froze the packages and "helpfully" unpin them.
+
+* MOTIVATING EVIDENCE --- why this matters (do not skip)
+
+** Failure 1: a pinned doom stopped being buildable
+
+emacs28 was pinned to doom =03d692f129633e3bf0bd100d91b3ebf3f77db6d1= (2023-12-08).
+Rebuilding it on 2026-09-07 FAILED:
+
+: x There was an unexpected runtime error
+:   Message: Could not find package git-commit.
+
+That doom declares =(package! git-commit :pin ...)=. Current MELPA folded
+=git-commit.el= into the *magit* recipe and DELETED the standalone =git-commit=
+recipe. The doom pin was honoured perfectly. The recipe repositories were not pinned,
+and =reBuild= re-cloned them at that day's HEAD.
+
+*Lesson: pinning doom alone gives the APPEARANCE of reproducibility while the ground
+moves underneath. An old pin is only safe while everything it resolves against still
+exists.*
+
+** Failure 2: measured drift inside a single day
+
+Two blee builds on 2026-09-06/07, a few hours apart, resolved to DIFFERENT melpa:
+
+|-------------------+------------------------------------------+---------------------|
+| run base          | melpa sha                                | melpa commit date   |
+|-------------------+------------------------------------------+---------------------|
+| emacsVers/31.1.50 | 4d5cfe8f2ded6df79ada9a7125e04f09a1b3450e | 2026-09-06 15:29:24 |
+| emacsVers/28.2    | 0a3b14b275f0db5e3e4de61e6f6b6edd6b09a647 | 2026-09-06 18:16:27 |
+|-------------------+------------------------------------------+---------------------|
+
+Same machine, same day. This is not a theoretical risk.
+
+** Failure 3 (adjacent, already recorded elsewhere): a build can succeed and be unusable
+
+=doom install= is NONINTERACTIVE. doom's floors are:
+
+: lisp/doom.el   (let ((supported (if noninteractive 27 29))) ...)
+
+The CLI accepts emacs 27.1+; interactive doom needs 29.1+. A build-only regression
+check would score emacs28 as passing forever while the result refuses to start.
+
+*Any Stage-4 regression check built on this mechanism MUST LAUNCH, not just build.*
+
+* CURRENT STATE --- what is already pinned, and where
+
+|--------------------+-------------------------------------------------+-------------------------|
+| Thing              | Mechanism                                       | Location                |
+|--------------------+-------------------------------------------------+-------------------------|
+| emacs source       | hardcoded release TAG in the per-version fn     | lcaEmacsSrcBinsPrep.sh  |
+|                    | srcPkgSpecPrep_emacs31_git -> tag emacs-31.1    |                         |
+|                    | srcPkgSpecPrep_emacs30_git -> tag emacs-30.2    |                         |
+|                    | *_branch variants give the daily tip (opt-in)   |                         |
+| tree-sitter        | hardcoded tag srcTreeSitterTag="v0.27.0"        | lcaEmacsSrcBinsPrep.sh  |
+| doom core          | doomPinTable / doomPinForEmacsMajor             | bleeLib.sh              |
+|                    | 28 -> 03d692f12 (dead end, see that file)       |                         |
+|                    | 31 -> 01d68aaf6                                 |                         |
+|                    | default -> "latest" (== unproven, bring-up mode)|                         |
+| doom modules       | git submodule gitlink, transitive with doom pin | doomemacs/.gitmodules   |
+|--------------------+-------------------------------------------------+-------------------------|
+
+** The pinning RULE already in force (follow it)
+
+- A thing that makes RELEASES -> hardcode its TAG at the point of use. No table.
+  (emacs, tree-sitter. "31.1" already denotes the thing; a table would add a lookup
+  whose key is the name of the function doing the lookup.)
+- A thing that makes NO releases -> pin by COMMIT, recorded in a TABLE, because the
+  correlation is knowledge we established by testing and it exists nowhere else.
+  (doom. And now straight + recipe repos.)
+
+Verified <2026-09-07>: straight.el and all 6 recipe repos have *zero git tags*. They
+make no releases. Therefore: commit pins, table. Consistent with the rule.
+
+* THE GAP --- exactly what is unpinned
+
+** straight.el --- worse than unpinned, it tracks a BRANCH
+
+: lisp/doom-straight.el:40      straight-repository-branch "develop"
+
+doom clones straight with =--branch straight-repository-branch=
+(=lisp/doom-packages.el:112=, also :73 and :122). So straight arrives at HEAD of
+=develop= at clone time.
+
+** The 6 recipe repositories
+
+Authoritative remotes and observed branches (read from a live run base <2026-09-07>):
+
+|--------------------+-----------------------------------------------------------+--------|
+| repo               | remote                                                    | branch |
+|--------------------+-----------------------------------------------------------+--------|
+| straight.el        | https://github.com/radian-software/straight.el            | develop|
+| melpa              | https://github.com/melpa/melpa.git                        | master |
+| gnu-elpa-mirror    | https://github.com/emacs-straight/gnu-elpa-mirror.git     | master |
+| nongnu-elpa        | https://github.com/emacsmirror/nongnu_elpa.git            | main   |
+| el-get             | https://github.com/dimitri/el-get.git                     | master |
+| emacsmirror-mirror | https://github.com/emacs-straight/emacsmirror-mirror.git  | master |
+|--------------------+-----------------------------------------------------------+--------|
+
+*** org-elpa is NOT a clonable repo --- do not try to pin it
+
+=straight-recipe-repositories= lists =org-elpa=, but it is synthesised by straight
+itself (=straight-recipes-org-elpa-retrieve=, =straight-recipes-org-elpa--build= in
+straight.el). It never appears in =.local/straight/repos/=. Confirmed absent
+<2026-09-07>. Handle it as "declared but not clonable" and skip it.
+
+*** Recipe repos are ordinary straight repos
+
+They live in =<doomRunBase>/.local/straight/repos/= ALONGSIDE ordinary packages
+(magit, consult, org, ...). straight does not distinguish them structurally --- to it
+they ARE packages whose content happens to be metadata. This is what makes them
+pinnable at all. doom's own pin mechanism is keyed on LOCAL-REPO name:
+
+: lisp/doom-packages.el:405-415
+:   (setf (alist-get (file-name-nondirectory (doom-package-recipe-repo name)) alist ...) pin)
+
+* CRITICAL MECHANISM FACT --- doom moves the recipe repos during install
+
+Do not design around the assumption that =doom install= leaves recipes alone. It does
+not.
+
+** The code
+
+: lisp/doom-packages.el:533   (defun doom-packages--cli-recipes-update () ...)
+: lisp/doom-packages.el:536     (unless doom-packages--cli-updated-recipes ...)
+
+Two call sites:
+
+|------+------------------------------------+---------------------------------------|
+| line | in function                        | condition                             |
+|------+------------------------------------+---------------------------------------|
+|  745 | doom-packages-ensure (INSTALL path)| =(unless (file-directory-p repo-dir))=|
+|  930 | doom-packages-update (UPGRADE path)| unconditional                         |
+|------+------------------------------------+---------------------------------------|
+
+** The empirical proof
+
+From real build logs of =-i reBuild= (= deleteRunBase + buildInstall):
+
+: > Installing straight...
+:   > Building straight...
+:   > Updating recipe repos...
+:     > Updating recipes for melpa...
+:     > Updating recipes for nongnu-elpa...
+:     > Updating recipes for gnu-elpa-mirror...
+
+3 of 3 runs that got far enough did this. (A 4th log shows 0 because that build died
+earlier, on a missing =.doom= file.)
+
+** Why it fired, and the lever this gives us
+
+=reBuild= deletes the run base, so EVERY =repo-dir= was missing, so the guard at :745
+passed and recipes were fetched forward.
+
+*THE LEVER*: the guard is =(unless (file-directory-p repo-dir))=. If the repo
+directory ALREADY EXISTS at the pinned sha before =doom install= runs, the guard
+short-circuits and doom never updates it. We use doom's own logic instead of fighting
+it. This is the basis of Stage 2 below.
+
+Rejected alternatives, and why:
+- Setting =doom-packages--cli-updated-recipes= to t: relies on an unexported doom
+  internal that can be renamed. Brittle in exactly the way pinning is meant to prevent.
+- Two-pass install (install, reset repos, install again): ~12 minutes, and pass 1
+  still resolves against unpinned recipes.
+
+* DESIGN
+
+** Two stages
+
+*** Stage 1 --- =doomSubstrateCapture= (run rarely; once per doom pin)
+
+Produce a pin file recording straight + the recipe repos, for a given pinned doom.
+
+Runs a MINIMAL pure-doom install (the existing =doom-dist= profile), NOT a blee build.
+
+*Why minimal, and why this is the load-bearing design decision:*
+The substrate capture must NOT depend on the payload. If blee's rolling packages break
+the build, you must still be able to regenerate the substrate pins. Deriving your
+baseline from a build that can fail because of the thing you are testing is circular.
+The =doom-dist= profile already exists for this: =doomDirBase=/bisos/blee/dooms/doom-base-emacs=,
+10 =package!= declarations, its own =doomRunBase=.
+
+*** Stage 2 --- pre-seed, then build (every build)
+
+Before =doom install=, clone/reset the 6 recipe repos AND straight.el into
+=<doomRunBase>/.local/straight/repos/= at the pinned shas. Then run the existing
+=buildInstall=. doom's guard sees the directories exist and leaves them alone.
+
+** CORRECTION TO A TEMPTING MENTAL MODEL --- the capture is a SNAPSHOT, not a derivation
+
+It is natural to say "for any given pinned doom we can DERIVE its straight and recipe
+pins." *That is not true, and the difference changes the rules.*
+
+- doom specifies a BRANCH for straight (=develop=), not a commit.
+- doom's recipe-repo step fetches each repo FORWARD TO HEAD.
+
+So for one fixed doom pin:
+
+: run Stage 1 today       -> melpa @ today's HEAD
+: run Stage 1 in 3 months -> melpa @ that day's HEAD     <- different, same doom
+
+What Stage 1 captures is *a combination that was observed to work together on a given
+date*. That is valuable, but it is a snapshot.
+
+*Three rules follow, and they are not optional:*
+
+1. *Generate ONCE per doom pin. COMMIT the result. NEVER auto-regenerate.*
+   If the pin file is missing, FAIL LOUDLY and tell the operator to generate it.
+   An auto-regenerate-on-cache-miss would silently re-float the substrate --- which is
+   precisely the bug this whole feature exists to prevent.
+2. *Key the file by doom sha*, so bumping doom naturally demands a fresh, deliberate
+   capture and old captures remain as history.
+3. *Treat generating it as a decision*, recorded with provenance, exactly like a
+   =doomPinTable= entry.
+
+* FILE FORMAT --- the generated pin file
+
+** Location
+
+: /bisos/blee/dooms/doomPins/<doomSha>.recipes
+
+- =/bisos/blee/dooms/= currently holds only symlinks; adding a real directory is fine.
+- It is inside the =blee= git repo (=/bisos/git/auth/bxRepos/bisos/blee=), so these
+  files are TRACKED and reviewable in a diff. That is required --- these are decisions.
+- =<doomSha>= is the FULL 40-char doom sha as it appears in =doomPinTable=.
+
+** Format
+
+Plain whitespace-separated. Must be trivially readable by both bash and python (a
+Stage-4 =-sbom.pcs= will want it).
+
+#+begin_example
+# blee doom substrate pins
+# generated-by:   bleeDoomsManage.sh -i doomSubstrateCapture
+# generated-on:   2026-09-07T12:34:56-07:00
+# generated-with: emacs 31.1.50
+# doom:           01d68aaf6bd7db073365385cd82e1ad7e815295c 2026-09-05 docs: add warning...
+# doom-modules:   d57ab52a3425b6d39564fb011b0e9571da0e270f (submodule sources/doom+)
+# NOTE: this is a SNAPSHOT of a combination observed to work, not a derivation.
+#       Do not regenerate casually. See bleeDoomsManage-fullyPinned.org.
+straight.el          6051b6a6ea7a5b65e306b5787988ac4192de534d
+melpa                4d5cfe8f2ded6df79ada9a7125e04f09a1b3450e
+gnu-elpa-mirror      f39608f7ff7a67cfd093635c6dcba36a6285de87
+nongnu-elpa          d3cba693ba67ab9d41bfa1df06ce8738d3c1292c
+el-get               447b7efc9fca29a087f4ec29c5d8ccb580cd1c78
+emacsmirror-mirror   e022d3483605f5ca85e8b0bd79307e8c57cc00ae
+#+end_example
+
+Lines beginning =#= are comments. Data lines are =<localRepoName> <sha>=.
+=org-elpa= is deliberately absent (not clonable --- see above).
+
+* IMPLEMENTATION PLAN
+
+Work in =/bisos/blee/bin= (git repo =/bisos/git/auth/bxRepos/bisos/blee=).
+
+** Step 1 --- repo URL table in bleeLib.sh
+
+Add next to =doomPinForEmacsMajor= (which lives between =vis_getEmacsVer= and
+=doomProfilePrep=; see the =<<doomPinTable>>= comment block there).
+
+#+begin_src bash
+function doomRecipeRepoUrl {
+    # Authoritative remotes, read from a live run base <2026-09-07>.
+    # org-elpa is intentionally absent: straight synthesises it, it is never cloned.
+    local repoName="$1"
+    case ${repoName} in
+        straight.el)        echo "https://github.com/radian-software/straight.el" ;;
+        melpa)              echo "https://github.com/melpa/melpa.git" ;;
+        gnu-elpa-mirror)    echo "https://github.com/emacs-straight/gnu-elpa-mirror.git" ;;
+        nongnu-elpa)        echo "https://github.com/emacsmirror/nongnu_elpa.git" ;;
+        el-get)             echo "https://github.com/dimitri/el-get.git" ;;
+        emacsmirror-mirror) echo "https://github.com/emacs-straight/emacsmirror-mirror.git" ;;
+        *)                  echo "" ;;
+    esac
+}
+
+function doomRecipeRepoList {
+    echo "straight.el melpa gnu-elpa-mirror nongnu-elpa el-get emacsmirror-mirror"
+}
+
+function doomRecipePinsFile {
+    # $1 = full doom sha
+    echo "/bisos/blee/dooms/doomPins/${1}.recipes"
+}
+#+end_src
+
+** Step 2 --- =vis_doomSubstrateCapture= in bleeDoomsManage.sh
+
+Place it near =vis_doomFrameworkPrep=, following the same shape (=G_funcEntry=,
+=describeF=, =EH_assert=, =lpReturn=).
+
+Algorithm:
+
+1. Resolve emacs: =emacsExec=$(vis_getEmacsExec ${emacs})=; derive =emacsVerFull= via
+   =vis_getEmacsVerFromExec=, and =emacsMajor= as its first dot-field.
+2. =doomPin=$(doomPinForEmacsMajor ${emacsMajor})=.
+   If it is ="latest"=, ABORT: you cannot capture a substrate for an unpinned doom.
+   Tell the operator to pin doom first.
+3. Resolve the full doom sha (the table already stores full shas; use as-is).
+4. =pinsFile=$(doomRecipePinsFile ${doomSha})=. If it EXISTS, abort unless an
+   explicit =-p force=yes= was given. Regeneration must be deliberate (rule 1).
+5. Force =profile=doom-dist=; call =doomProfilePrep= to set doomRunBase/doomDirBase/
+   doomFrameworkBase for the MINIMAL profile.
+6. =rm -rf ${doomRunBase}= then run the normal build path for doom-dist
+   (=vis_buildInstall= body: switchInitTo is NOT applicable to doom-dist; check
+   =vis_switchInitTo='s case statement, which only handles =doom-blee3=).
+   *Do not run switchInitTo for doom-dist.*
+7. *FORCE-CLONE ALL SIX.* Do NOT simply record whatever straight happened to clone.
+   straight clones recipe repos LAZILY, falling through
+   =org-elpa -> melpa -> nongnu-elpa -> gnu-elpa-mirror -> el-get -> emacsmirror-mirror=.
+   A minimal doom may find everything in melpa and never clone =el-get= or
+   =emacsmirror-mirror=. For each name in =doomRecipeRepoList=: if
+   =<doomRunBase>/.local/straight/repos/<name>= is absent, clone it from
+   =doomRecipeRepoUrl <name>=.
+8. Record =git rev-parse HEAD= for each of the six into =pinsFile=, with the header
+   comments shown in the FILE FORMAT section.
+9. Print the file and remind the operator to =git add= and commit it.
+
+** Step 3 --- =doomRecipeReposSeed= (Stage 2 pre-seed)
+
+A helper, not necessarily an IIF. Called from =vis_buildInstall= AFTER
+=mkdir -p ${doomRunBase}= and the framework copy, but BEFORE
+=${doomRunBase}/bin/doom --force install=.
+
+Algorithm:
+
+1. =doomPin=$(doomPinForEmacsMajor ${emacsMajor})=.
+   If ="latest"=: print a clear NOTE that the substrate is UNPINNED (bring-up mode)
+   and return success. Do not fail --- bring-up must stay possible.
+2. =pinsFile=$(doomRecipePinsFile ${doomPin})=.
+   If absent: EH_problem with the exact command to generate it, and RETURN NON-ZERO.
+   Do not silently continue --- silently continuing is the bug.
+3. =reposDir=${doomRunBase}/.local/straight/repos=; =mkdir -p= it.
+4. For each =<name> <sha>= data line in =pinsFile=:
+   - if =${reposDir}/<name>= absent: =git clone <url> ${reposDir}/<name>=
+   - =git -C ${reposDir}/<name> fetch --all=
+   - =git -C ${reposDir}/<name> reset --hard <sha>=
+5. Print a one-line summary per repo (name + short sha).
+
+The directories now exist, so doom's =(unless (file-directory-p repo-dir))= guard at
+=doom-packages.el:745= short-circuits and doom does not update them.
+
+** Step 4 --- wire into vis_buildInstall
+
+Insert the =doomRecipeReposSeed= call at the point described above, and propagate a
+non-zero return by aborting the build. Note that =lpDo= does NOT propagate exit codes
+(see GOTCHAS), so check explicitly:
+
+#+begin_src bash
+    doomRecipeReposSeed
+    if [ $? -ne 0 ] ; then
+        EH_problem "Substrate pins unavailable -- aborting build."
+        lpReturn 101
+    fi
+#+end_src
+
+** Step 5 --- examples menu
+
+=bleeDoomsManage.sh= builds its menu by hand in =vis_examples=. Add a chapter, and
+keep the newest-first ordering convention used elsewhere:
+
+#+begin_example
+$( examplesSeperatorChapter "Substrate pins -- straight + recipe repos" )
+${G_myName} ${extraInfo} -p emacs=31 -i doomSubstrateCapture   # ONCE per doom pin, then COMMIT
+ls -l /bisos/blee/dooms/doomPins/                              # the captured pin files
+#+end_example
+
+** Step 6 --- documentation
+
+- Update =<<recipeRepoPinning>>= in the blee-boot panel
+  (=/bisos/panels/blee-core/blee-boot/_nodeBase_/fullUsagePanel-en.org=) to say the
+  mechanism now exists and point at this file.
+  *That panel file is NOT git-tracked --- back it up before editing.*
+- Add a pointer in =AI-DevStatus.org= per the "Documentation Outside The Import Chain"
+  rule in =AI-WORKFLOW.org=.
+
+* VERIFICATION PLAN
+
+Each item is checkable without a full build unless stated.
+
+1. =doomRecipeRepoUrl= returns a URL for all 6 names and empty for =org-elpa=.
+2. =doomRecipePinsFile <sha>= composes the expected path.
+3. =doomRecipeReposSeed= with a MISSING pins file returns non-zero and prints the
+   generate command. (Temporarily rename the pins file.)
+4. =doomRecipeReposSeed= with =doomPin=latest= returns zero and prints the
+   UNPINNED note. (Test with an emacs major that has no table entry.)
+5. After a seeded build, assert every repo is at its pinned sha:
+   =git -C <reposDir>/<name> rev-parse HEAD= == the sha in the pins file.
+   *This is the acceptance test for the whole feature.*
+6. Grep the build log for ="Updating recipe repos"=. With seeding in place it should
+   be ABSENT (the guard short-circuited). Its presence means seeding did not work.
+7. Confirm blee's payload still rolled: blee's own packages must NOT be at frozen
+   shas. Spot-check e.g. =bbdb= against its upstream HEAD.
+8. Full build takes ~6 minutes. =-i reBuild= for doom-blee3 on emacs31 took 5m22s and
+   5m59s in the reference runs.
+
+* RISKS AND GOTCHAS
+
+** Design risks
+
+1. *Lazy cloning* --- covered by Step 2.7. If you skip the force-clone, the pin file
+   will be silently incomplete and Stage 2 will pin only what happened to be there.
+2. *straight bootstrap ordering* --- straight is cloned by doom BEFORE the recipe
+   machinery runs. Verify empirically that pre-seeding =straight.el= into
+   =.local/straight/repos/straight.el= is respected rather than re-cloned. If it is
+   not, straight needs a different hook than the six (e.g. reset immediately after
+   bootstrap). *This is the single most likely thing to need iteration.*
+3. *New packages need newer recipes* --- pinning melpa to a sha means a package
+   PUBLISHED after that sha has no recipe. Adding a new blee package may therefore
+   require deliberately bumping the substrate pins. Accepted cost. Note that the sha
+   is repo-wide, so every recipe existing at that moment stays available.
+4. *doom bumps invalidate the capture* --- by design (rule 2). Bumping doom without a
+   fresh capture must fail loudly, not fall back to floating.
+
+** Script/environment gotchas (these WILL bite you)
+
+1. =bash -n= DOES NOT WORK on these scripts. They are COMEEGA files with org markup in
+   the header; =bash -n= fails at ~line 33 on the UNMODIFIED files too. To syntax-check,
+   extract your new functions with =awk= into a temp file and =bash -n= that.
+2. =inBaseDirDo= WORD-SPLITS its arguments. Never pass a quoted string containing
+   spaces through it. This has already caused one bug:
+   =inBaseDirDo $dir git log -1 --format="%h %ci"= shatters. Use
+   =git -C $dir log -1 --format='%h %ci'= captured into a variable instead.
+3. =opDo= / =lpDo= DO NOT PROPAGATE EXIT CODES. A failed =doom install= reported
+   =EXIT=0=. Check =$?= explicitly where it matters, and never trust the shell exit
+   code of a build.
+4. =doomProfilePrep= in =bleeLib.sh= has a near-identical twin =doomProfilePrepOld=
+   below a =########## JUNKYARD ############= banner, used only by =bin/oldBlee=.
+   *Edit the live one.* The old one uses =doom-main-*= paths; the live one uses
+   =doom-run-*=.
+5. =vis_switchInitTo= only handles =profile=doom-blee3=. Do not call it for
+   =doom-dist=.
+6. The =-p emacs== selector is not a version: =sys=, =0= and =<N>= all funnel through
+   =vis_getEmacsExec= then =vis_getEmacsVerFromExec=, which asks the BINARY. On a node
+   whose sys emacs is 28.2, =-p emacs=sys= yields 28.2 while =-p emacs=28= FAILS
+   (because =/usr/local/bin/emacs-28= may not exist). Always key on the DERIVED
+   version, never the selector.
+7. Do not run builds unattended without asking the operator. They are ~6 minutes and
+   =reBuild= starts with =rm -r -f ${doomRunBase}=.
+
+* NON-GOALS --- explicitly out of scope
+
+1. *Do not pin blee's own packages.* See THE MODEL.
+2. *Do not implement straight lockfiles (=straight-freeze-versions=) as the primary
+   mechanism.* It was considered. It captures everything (packages + recipe repos +
+   straight) into =straight/versions/default.el=, which is attractive for a Stage-4
+   SBOM --- but it would also freeze the PAYLOAD, which must roll. It may still be
+   worth adding LATER as a read-only SBOM artifact recording what a build actually
+   resolved to. Keep intent (the pin file) and realized state (any lockfile) separate;
+   do not conflate them.
+3. *Do not fix the =opDo= exit-code propagation here.* It is a real and serious
+   defect (a failed build reports success, which undermines any regression rebuild)
+   but it is a separate change with its own blast radius.
+4. *Do not retire emacs28 here.* Its status is recorded in =doomPinTable= and in the
+   panel's =<<emacsVersionSupport>>= section.
+
+* REFERENCE DATA (as observed 2026-09-07)
+
+** Known-good substrate shas
+
+From builds that SUCCEEDED on both emacs 28.2 and 31.1.50 with doom =01d68aaf6=.
+Note melpa differs between the two run bases --- see MOTIVATING EVIDENCE Failure 2.
+Prefer a single coherent capture from one Stage-1 run over mixing these.
+
+|--------------------+------------------------------------------+-----------|
+| repo               | sha                                      | seen in   |
+|--------------------+------------------------------------------+-----------|
+| straight.el        | 6051b6a6ea7a5b65e306b5787988ac4192de534d | both      |
+| melpa              | 4d5cfe8f2ded6df79ada9a7125e04f09a1b3450e | 31.1.50   |
+| melpa              | 0a3b14b275f0db5e3e4de61e6f6b6edd6b09a647 | 28.2      |
+| gnu-elpa-mirror    | f39608f7ff7a67cfd093635c6dcba36a6285de87 | both      |
+| nongnu-elpa        | d3cba693ba67ab9d41bfa1df06ce8738d3c1292c | both      |
+| el-get             | 447b7efc9fca29a087f4ec29c5d8ccb580cd1c78 | both      |
+| emacsmirror-mirror | e022d3483605f5ca85e8b0bd79307e8c57cc00ae | both      |
+|--------------------+------------------------------------------+-----------|
+
+** doom reference points
+
+|-----------+------------+--------------------------------------------------------|
+| sha       | date       | significance                                           |
+|-----------+------------+--------------------------------------------------------|
+| 03d692f12 | 2023-12-08 | emacs28's historic pin. No longer resolvable (git-commit)|
+| 07eae6450 | 2024-09-09 | git-commit folded into magit                            |
+| b4917ef4f | 2026-03-10 | setopt (emacs 29.1) enters doom modules                 |
+| 6d5575144 | 2026-06-11 | doom first declares the 29.1 library requirement        |
+| 0c24887bb | 2026-08-29 | 29.1 ENFORCED for interactive use                       |
+| 01d68aaf6 | 2026-09-05 | proven on emacs 31.1.50; current pin                    |
+| d57ab52a3 | 2026-09-01 | doom MODULES submodule at 01d68aaf6 (release 26.09.0)   |
+|-----------+------------+--------------------------------------------------------|
+
+** Key doom source locations (paths relative to a doom checkout)
+
+|-------------------------------+--------------------------------------------------|
+| lisp/doom.el:81               | =(let ((supported (if noninteractive 27 29))) ...)=|
+| lisp/doom-straight.el:40      | =straight-repository-branch "develop"=            |
+| lisp/doom-packages.el:112     | clone with =--branch straight-repository-branch=  |
+| lisp/doom-packages.el:405-415 | pins keyed on LOCAL-REPO name                     |
+| lisp/doom-packages.el:533     | =doom-packages--cli-recipes-update=               |
+| lisp/doom-packages.el:745     | INSTALL call site, guarded by =file-directory-p=   |
+| lisp/doom-packages.el:930     | UPGRADE call site, unconditional                  |
+| modules/doom/init.el:29       | =gcmh-high-cons-threshold (* 64 1024 1024)=       |
+|-------------------------------+--------------------------------------------------|
+
+** Related blee files
+
+|------------------------------------------------+-------------------------------------|
+| bin/bleeLib.sh                                  | doomPinTable, doomProfilePrep, +JUNKYARD twin |
+| bin/bleeDoomsManage.sh                          | build IIFs, vis_doomFrameworkPrep   |
+| bin/lcaEmacsSrcBinsPrep.sh                      | emacs + tree-sitter tags            |
+| dooms/doom-base-blee3/packages.el               | blee PAYLOAD, ~31 pkgs, DO NOT PIN  |
+| dooms/doom-base-emacs/                          | doom-dist profile == Stage 1 target |
+| env3/boot/boot-blee.el                          | GC handling (separate bug, fixed)   |
+| /bisos/panels/blee-core/blee-boot/_nodeBase_/fullUsagePanel-en.org | boot panel, NOT git-tracked |
+|------------------------------------------------+-------------------------------------|
+
+# Local Variables:
+# eval: (setq-local toc-org-max-depth 4)
+# End:

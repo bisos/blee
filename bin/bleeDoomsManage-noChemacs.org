@@ -1,0 +1,438 @@
+#+title: blee Without Chemacs --- Retiring chemacs2 in favour of --init-directory
+#+DATE: <2026-09-07 Mon>
+#+AUTHOR: Mohsen BANAN (design), drafted by Claude
+#+OPTIONS: toc:4
+#+STARTUP: overview
+
+* STATUS
+
+*NOT IMPLEMENTED. GATED ON emacs-28 RETIREMENT.*
+
+Design document only. Nothing here exists in the scripts yet.
+
+The gate is not stylistic. =--init-directory= is an Emacs *29* feature. As long as
+blee must run on emacs 28, removing chemacs would mean carrying BOTH mechanisms
+(chemacs for <=28, --init-directory for >=29), which is worse than either alone.
+Once emacs28 is retired, chemacs has no remaining job.
+
+Companion document: [[file:bleeDoomsManage-fullyPinned.org][bleeDoomsManage-fullyPinned.org]] (substrate pinning; independent of this).
+
+* PREMISE --- verify before starting
+
+|-----+-------------------------------------------------------------+--------------------|
+| #   | Premise                                                     | How to re-verify   |
+|-----+-------------------------------------------------------------+--------------------|
+| P1  | No supported emacs is older than 29.1                       | doomPinTable + lcaEmacsSrcBinsPrep.sh selectors |
+| P2  | =--init-directory= exists in every supported emacs          | =emacs --help \| grep init-directory= |
+| P3  | =--init-directory= takes effect BEFORE early-init.el        | see VERIFIED FACTS |
+|-----+-------------------------------------------------------------+--------------------|
+
+If P1 is false, STOP. Do not implement.
+
+Observed <2026-09-07>: =--init-directory= present in 31.1.50, *absent in 28.2*
+(=emacs --help= confirms). Introduced in =etc/NEWS.29=. Note: it is *29*, not 30 --- a
+natural mis-memory, and getting it wrong invalidates the gate.
+
+* VERIFIED FACTS --- do not re-derive these
+
+** --init-directory is honoured before early-init.el  (LOAD-BEARING)
+
+This is the one fact the whole design rests on. If it were false, =--init-directory=
+would be useless to blee, because =chemacs-load-user-early-init= exists precisely to
+arrange that ordering.
+
+Verified empirically <2026-09-07> on emacs 31.1.50 with a probe profile that appended
+to a log from inside =early-init.el=:
+
+: early-init.el LOADED; user-emacs-directory=<probe dir>/
+: init.el LOADED;       user-emacs-directory=<probe dir>/  DOOMDIR=<unset>
+
+Both files loaded from the specified directory, with =user-emacs-directory= already
+correct at early-init time. Note also that =--init-directory= does NOT set environment
+variables --- DOOMDIR was unset. That is expected and is handled by the launcher.
+
+** What chemacs provides, and what actually gets used
+
+chemacs profiles in =~/.emacs-profiles.el= support six keys. blee uses two.
+
+|----------------------+---------------------------------------+------------------|
+| key                  | replaced by                           | used by blee?    |
+|----------------------+---------------------------------------+------------------|
+| user-emacs-directory | =--init-directory=DIR=                | YES              |
+| env                  | launcher exports it (DOOMDIR)         | YES              |
+| server-name          | not replaced                          | no               |
+| custom-file          | not replaced                          | no               |
+| straight-p           | not replaced                          | no               |
+| nix-elisp-bundle     | not replaced                          | no               |
+|----------------------+---------------------------------------+------------------|
+
+The =env= gap closes for free: blee already launches through a shell script
+(=/bisos/blee/bin/blee=), and a shell script exports DOOMDIR in one line. chemacs
+mainly serves people who run bare =emacs= with no wrapper. blee does not.
+
+doom also honours =EMACSDIR= natively (=doomemacs/bin/doom= sets it; doom.el's load
+sequence is documented in terms of =$EMACSDIR=), so doom never needed chemacs either.
+=--init-directory= is still preferred as the primary mechanism because it is
+emacs-level and therefore also works for the NON-doom profiles (blee3, blee1).
+
+** ~/.emacs-profiles.el is a DERIVED artifact, not state
+
+=vis_run= in the blee script does, in this order:
+
+#+begin_src bash
+    local emacsExec=$(vis_getEmacsExec ${emacs})
+    G_forceMode="force"
+    backupP=""
+    lpDo vis_emacsProfilesUpdate          # <-- REGENERATES ~/.emacs-profiles.el
+    lpDo ${emacsExec} --with-profile ${each} &
+#+end_src
+
+It force-regenerates the file on EVERY run, from the same =-p emacs== value it is
+about to launch. Consequences:
+
+- Nothing in that file is worth migrating. Deleting it loses nothing.
+- Hand-edits to it are discarded at the next =blee -i run=.
+- This is also why several emacs versions coexist today: each run rewrites the file to
+  match the emacs being started.
+
+** The hazard this migration REMOVES
+
+Because the file is a single global reflecting whichever version ran last, anything
+launching emacs OUTSIDE =blee -i run= reads a possibly-stale profile:
+
+- bare =emacs --with-profile doom-blee3= (suggested by bleeDoomsManage.sh's own examples)
+- desktop launchers, .desktop entries, a new emacsclient daemon
+
+Failure is loud, not silent --- doom hard-errors on a version mismatch --- but the
+exposure is real and grows with each emacs version built. =--init-directory= removes
+it structurally by passing the directory per invocation instead of via shared global
+state. *Treat this as an argument FOR the migration, not a cost of it.*
+
+* COMPLETE INVENTORY --- everything that must change
+
+Gathered <2026-09-07>. This is the whole surface; there is nothing else.
+
+** /bisos/blee/bin/blee
+
+|------+-----------------------------------+--------------------------------------------|
+| line | name                              | disposition                                |
+|------+-----------------------------------+--------------------------------------------|
+|  213 | vis_emacsProfilesStdout           | DELETE (generator for the profiles file)   |
+|  257 | vis_emacsProfilesFile             | DELETE                                     |
+|  262 | vis_emacsProfilesUpdate           | DELETE                                     |
+|  269 | vis_emacsProfilesVerify           | DELETE                                     |
+|  293 | vis_dotEmacsDirForChemacs2        | DELETE (git clones chemacs2 into ~/.emacs.d)|
+|  312 | vis_chemacs2FullUpdate            | DELETE                                     |
+|  327 | chemacsProfilesNamesCache (array) | REPLACE -> bleeProfileNames                |
+|  338 | vis_chemacs2ProfilesNamesCache    | REPLACE -> vis_bleeProfileNames            |
+|  351 | vis_chemacs2ProfilesNamesList     | DELETE (launches emacs just to list names!)|
+|  369 | vis_run                           | REWRITE (see DESIGN)                       |
+|  442 | vis_blee1InitSetup                | KEEP or retire with blee1 --- see DECISIONS|
+|  492 | vis_provisionSetup                | EDIT (drops the chemacs2FullUpdate call)   |
+|   95 | examples chapter "chemacs2 ~/.emacs-profiles.el" | DELETE/REPLACE              |
+|  105 | examples chapter "chemacs2 Setup" | DELETE/REPLACE                             |
+|------+-----------------------------------+--------------------------------------------|
+
+Also =vis_dotEmacsDeactivate= (safekeeps ~/.emacs) --- review; probably still wanted.
+
+** /bisos/blee/bin/bleeCommonAction.sh
+
+|------+---------------------------+------------------------------------------|
+|  183 | vis_chemacsProfilesNames  | DELETE                                   |
+|  202 | call into bleeCommonAction.el | DELETE                               |
+|  111 | examples line             | DELETE                                   |
+|------+---------------------------+------------------------------------------|
+
+** /bisos/blee/bin/bleeCommonAction.el
+
+|-----+----------------------------------+-------------------|
+|  73 | =chemacs-profiles-names-list=    | DELETE            |
+|-----+----------------------------------+-------------------|
+
+** /bisos/blee/bin/oldBlee
+
+Carries its own copies of every chemacs function above. =oldBlee= is legacy (it is the
+sole consumer of =doomProfilePrepOld= in bleeLib.sh's JUNKYARD section). *Do not
+migrate oldBlee. Retire it in the same change, or leave it untouched and frozen.*
+Decide explicitly; do not half-migrate it.
+
+** Filesystem
+
+|-------------------------+------------------------------------------------------------|
+| ~/.emacs.d              | git clone of https://github.com/plexus/chemacs2.git        |
+|                         | at c2d700b (2023-01-20). Contains chemacs.el, early-init.el,|
+|                         | init.el --- plus auto-save-list/, eln-cache/, elpa/,        |
+|                         | snippets/ which are NOT chemacs and may matter.            |
+| ~/.emacs-profiles.el    | generated; delete                                          |
+|-------------------------+------------------------------------------------------------|
+
+*Do not blindly =rm -rf ~/.emacs.d=.* It holds non-chemacs content. See DECISIONS.
+
+* DESIGN
+
+** The core substitution
+
+: BEFORE:  emacs --with-profile <name>          (+ chemacs reads ~/.emacs-profiles.el)
+: AFTER:   DOOMDIR=<doomDirBase> <emacsExec> --init-directory=<userEmacsDir>
+
+The profile-name -> directory mapping moves from a generated elisp file into the blee
+script, where it already half-lives.
+
+** bleeProfilePrep --- generalise the existing doomProfilePrep
+
+=doomProfilePrep= in =bleeLib.sh= ALREADY resolves three of the six profiles. It sets
+=doomRunBase=, =doomDirBase=, =doomFrameworkBase= from =${profile}= and the derived
+emacs version. Generalise it (or wrap it) to cover all six:
+
+|-------------------+--------------------------------------------------+--------------------------------------------------|
+| profile           | user-emacs-directory (--init-directory)          | env                                              |
+|-------------------+--------------------------------------------------+--------------------------------------------------|
+| default           | same as doom-blee3                               | DOOMDIR=/bisos/blee/dooms/doom-base-blee3        |
+| doom-blee3        | /bisos/blee/emacsVers/<ver>/doom-run-blee3       | DOOMDIR=/bisos/blee/dooms/doom-base-blee3        |
+| doom-dist         | /bisos/blee/emacsVers/<ver>/doom-run-emacs       | DOOMDIR=/bisos/blee/dooms/doom-base-emacs        |
+| doom-withoutBlee3 | /bisos/blee/emacsVers/<ver>/doom-run-withoutBlee3| DOOMDIR=.../doom-base-blee3/doom-base-withoutBlee3|
+| blee3 (pure-blee) | /bisos/blee/env3/boot                            | (none)                                           |
+| blee1             | /bisos/blee/blee-1-init                          | (none)                                           |
+|-------------------+--------------------------------------------------+--------------------------------------------------|
+
+=<ver>= is the DERIVED emacs version (=vis_getEmacsVer=), never the selector. See
+GOTCHAS.
+
+This table is exactly what =vis_emacsProfilesStdout= emits today --- read that
+function as the specification and transcribe it, rather than inventing the mapping.
+
+** The new vis_run
+
+#+begin_src bash
+function vis_run {
+    # ... arg handling unchanged: default to doom-blee3 when $# -eq 0 ...
+
+    local emacsExec=$( vis_getEmacsExec ${emacs} )
+    if [ -z "${emacsExec}" ] ; then
+        EH_problem "Bad emacsExec -- emacs=${emacs}"
+        lpReturn 1
+    fi
+
+    for each in $@ ; do
+        profile="${each}"
+        if ! bleeProfilePrep ; then
+            EH_problem "Unknown profile=${each}"
+            continue
+        fi
+        if [ ! -d "${bleeUserEmacsDir}" ] ; then
+            EH_problem "Missing ${bleeUserEmacsDir} -- build it first (bleeDoomsManage.sh -i reBuild)"
+            continue
+        fi
+        # DOOMDIR is exported only for doom profiles; blee3/blee1 leave it unset.
+        if [ -z "${bleeDoomDir}" ] ; then
+            lpDo ${emacsExec} --init-directory=${bleeUserEmacsDir} &
+        else
+            lpDo env DOOMDIR=${bleeDoomDir} ${emacsExec} --init-directory=${bleeUserEmacsDir} &
+        fi
+    done
+}
+#+end_src
+
+Note what disappears: the forced =vis_emacsProfilesUpdate= before every launch.
+
+** Profile listing stops requiring an emacs launch
+
+Today =vis_chemacs2ProfilesNamesList= *starts emacs* to parse
+=~/.emacs-profiles.el= via =bleeCommonAction.el::chemacs-profiles-names-list=, writing
+to a temp file. After the migration, listing profile names is a bash array. Delete the
+elisp round-trip entirely --- it is a pure win and easy to overlook.
+
+* DECISIONS THAT MUST BE MADE (do not guess)
+
+** D1 --- what should bare =emacs= do afterwards?
+
+Today =~/.emacs.d= is a chemacs checkout, and it is the ONLY reason a bare =emacs=
+(launched outside blee) does anything blee-ish at all. Options:
+
+1. *Remove chemacs from ~/.emacs.d; leave it otherwise empty.* Bare =emacs= becomes
+   vanilla emacs. Cleanest. Anyone wanting blee uses =blee -i run=.
+2. *Leave a minimal ~/.emacs.d/init.el that prints guidance* ("blee is launched via
+   =blee -i run <profile>=; see ..."). Friendlier; costs one file.
+3. *Point ~/.emacs.d at the default profile.* REJECTED --- this re-creates the single
+   global mutable state the migration exists to remove.
+
+Recommend 2. It preserves discoverability without reintroducing shared state.
+
+*Whatever is chosen: ~/.emacs.d also contains auto-save-list/, eln-cache/, elpa/ and
+snippets/, which are NOT chemacs.* Preserve or relocate deliberately. Do not =rm -rf=.
+
+** D2 --- does blee1 survive?
+
+The =blee1= profile points at =/bisos/blee/blee-1-init=, created by
+=vis_blee1InitSetup= from =/bisos/blee/env/init/= templates as part of
+=vis_provisionSetup=. It is the pre-doom, pre-blee3 environment.
+
+If emacs28 is being retired, blee1 is a natural candidate to retire with it. Retiring
+it would also allow dropping the =env= (blee1) symlink and the four =extPkgs= symlinks
+--- see the blee-boot panel's =<<obsoleted-links>>= section, which documents that
+=env/= and =extPkgs/= exist ONLY for blee1.
+
+Decide before implementing; it changes the profile table.
+
+** D3 --- retire oldBlee in the same change?
+
+=bin/oldBlee= duplicates every chemacs function and is the only consumer of
+=doomProfilePrepOld= (bleeLib.sh JUNKYARD). Either retire it with this change or
+freeze it explicitly. Do not leave it half-migrated.
+
+** D4 --- transition safety
+
+The change is revertible via git (the blee repo is tracked). Recommend NOT keeping a
+dual-mode flag: carrying both mechanisms is exactly what the emacs-28 gate exists to
+avoid. Do it in one commit, verify, revert if wrong.
+
+* IMPLEMENTATION PLAN
+
+Work in =/bisos/blee/bin= (git repo =/bisos/git/auth/bxRepos/bisos/blee=).
+
+1. *Resolve D1--D4.* Do not start coding first.
+2. *Add =bleeProfilePrep= to bleeLib.sh*, next to =doomProfilePrep=. It must set
+   =bleeUserEmacsDir= and =bleeDoomDir= (empty for non-doom profiles) for all
+   surviving profiles, reusing =doomProfilePrep= for the doom ones so the doomRunBase
+   naming stays in ONE place.
+   *Transcribe the mapping from =vis_emacsProfilesStdout=; do not invent it.*
+3. *Replace =chemacsProfilesNamesCache=* with =bleeProfileNames=, and
+   =vis_chemacs2ProfilesNamesCache= with =vis_bleeProfileNames=. Update
+   =vis_run='s =describeF=, which interpolates the profile list.
+4. *Rewrite =vis_run=* per DESIGN.
+5. *Delete* the functions marked DELETE in INVENTORY, from =blee=,
+   =bleeCommonAction.sh= and =bleeCommonAction.el=.
+6. *Edit =vis_provisionSetup=* to drop the =vis_chemacs2FullUpdate= call, and to do
+   whatever D1 decided about =~/.emacs.d=.
+7. *Update the examples menus* in =blee= and =bleeCommonAction.sh=. These are
+   hand-maintained; nothing regenerates them.
+8. *Remove =~/.emacs-profiles.el=* (and stop generating it).
+9. *Documentation:*
+   - blee-boot panel: =<<chemacs-obsolescence>>= becomes DONE rather than planned;
+     =<<multi-emacs-coexistence>>= must be rewritten --- its whole mechanism
+     (regeneration per run) no longer exists.
+     *That panel is NOT git-tracked --- back it up first.*
+   - Booting Order section step 1/2: the chemacs step disappears from the boot chain.
+   - =AI-DevStatus.org= pointer, per the "Documentation Outside The Import Chain" rule
+     in AI-WORKFLOW.org.
+
+* VERIFICATION PLAN
+
+1. =blee -p emacs=31 -i run doom-blee3= launches and blee loads.
+2. =blee -p emacs=31 -i run blee3= launches pure-blee (no DOOMDIR, no doom).
+3. =blee -p emacs=31 -i run doom-dist= launches distributed doom.
+4. Two versions concurrently: launch 31 and (say) 30 at once. Both must work, and
+   neither may disturb the other. *This is the acceptance test* --- it is the property
+   the shared profiles file could never provide.
+5. =ls ~/.emacs-profiles.el= --- must be absent, and must NOT reappear after a run.
+6. Bare =emacs= behaves per D1.
+7. =grep -ri chemacs /bisos/blee/bin/= returns only historical comments (and oldBlee,
+   if frozen per D3).
+8. emacsclient still attaches: blee's server-socket logic
+   (=vis_emacsServerSocket*= in bleeLib.sh) is keyed on blee version + emacs version,
+   NOT on chemacs, so it should be unaffected --- *verify, do not assume*.
+
+* RISKS AND GOTCHAS
+
+** Migration risks
+
+1. *Muscle memory and launchers.* =emacs --with-profile <name>= stops working
+   everywhere. bleeDoomsManage.sh's own examples suggest it (=emacs --debug-init
+   --with-profile doom-blee3 &=) --- update them. Also check desktop files, shell
+   aliases, and any =.desktop= entries.
+2. *Missing run base.* With chemacs, a bad profile failed inside emacs. With
+   =--init-directory= pointing at a non-existent directory, emacs starts with an empty
+   config and no obvious error. Hence the explicit =[ ! -d ]= check in the new
+   =vis_run= --- do not omit it.
+3. *blee1 depends on provisioning.* =/bisos/blee/blee-1-init= is created by
+   =vis_provisionSetup=, so on an unprovisioned node the blee1 profile points at a
+   directory that does not exist. This is pre-existing, but risk 2 makes it fail more
+   quietly than before.
+4. *emacsclient/server.* Verify per VERIFICATION 8.
+
+** Script/environment gotchas (these WILL bite you)
+
+1. =bash -n= DOES NOT WORK on these scripts --- COMEEGA org markup in the header makes
+   it fail at ~line 33 even on UNMODIFIED files. Extract new functions with =awk= into
+   a temp file and =bash -n= that.
+2. =inBaseDirDo= WORD-SPLITS its arguments. Never pass a quoted string containing
+   spaces through it.
+3. =opDo= / =lpDo= DO NOT PROPAGATE EXIT CODES. Check =$?= explicitly where it matters.
+4. =bleeLib.sh= has =doomProfilePrep= AND a near-identical =doomProfilePrepOld= under a
+   =########## JUNKYARD ############= banner (used only by oldBlee). *Edit the live
+   one.* Live uses =doom-run-*=; old uses =doom-main-*=.
+5. The =-p emacs== selector is NOT a version. =sys=, =0= and =<N>= all funnel through
+   =vis_getEmacsExec= then =vis_getEmacsVerFromExec=, which asks the BINARY. Key on the
+   DERIVED version. (Observed: on a node whose sys emacs is 28.2, =-p emacs=sys= yields
+   28.2 while =-p emacs=28= FAILS because =/usr/local/bin/emacs-28= may not exist.)
+6. Examples menus are hand-maintained per command; adding or removing a profile means
+   editing every relevant section by hand.
+
+* NON-GOALS
+
+1. *Do not implement this while emacs28 is still supported.* See STATUS.
+2. *Do not preserve ~/.emacs-profiles.el "just in case".* It is regenerated on every
+   run today; there is nothing in it to preserve, and leaving it invites confusion.
+3. *Do not add a dual-mode chemacs/--init-directory switch.* See D4.
+4. *Do not change doomRunBase/doomDirBase naming here.* This change is about how emacs
+   is INVOKED, not about where things live.
+5. *Do not bundle the substrate-pinning work* from
+   [[file:bleeDoomsManage-fullyPinned.org][bleeDoomsManage-fullyPinned.org]]. Independent changes; independent risk.
+
+* WHAT THIS UNLOCKS
+
+- Removes a single global mutable file that reflects whichever emacs version ran last.
+  Multi-version coexistence becomes structural rather than a consequence of
+  regeneration timing.
+- Removes a dependency whose upstream last moved 2023-01-20 (chemacs2 c2d700b).
+- Profile listing stops requiring an emacs process.
+- One fewer indirection between two things blee already controls: the launcher and the
+  run base.
+- Shortens the boot chain by a whole stage --- see the blee-boot panel's Booting Order,
+  where chemacs is currently step 2 of 3.
+
+* REFERENCE DATA (as observed 2026-09-07)
+
+** chemacs upstream
+
+: https://github.com/plexus/chemacs2.git   @ c2d700b  2023-01-20  "Document alternatives"
+
+** Emacs option provenance
+
+: --init-directory=DIR     introduced in Emacs 29 (etc/NEWS.29)
+: present: 29, 30, 31.1.50    absent: 28.2
+
+** The six profiles as generated today
+
+Read =vis_emacsProfilesStdout= (blee:213) for the authoritative source. Observed
+output shape:
+
+#+begin_example
+ ("default" . ((user-emacs-directory . "/bisos/blee/emacsVers/<ver>/doom-run-blee3")
+           (env . (("DOOMDIR" . "/bisos/blee/dooms/doom-base-blee3")))))
+ ("blee1" . ((user-emacs-directory . "/bisos/blee/blee-1-init")))
+ ("blee3" . ((user-emacs-directory . "/bisos/blee/env3/boot")))
+ ("doom-dist" . ((user-emacs-directory . ".../doom-run-emacs")
+           (env . (("DOOMDIR" . "/bisos/blee/dooms/doom-base-emacs")))))
+ ("doom-withoutBlee3" . ((user-emacs-directory . ".../doom-run-withoutBlee3")
+           (env . (("DOOMDIR" . ".../doom-base-blee3/doom-base-withoutBlee3")))))
+ ("doom-blee3" . ((user-emacs-directory . ".../doom-run-blee3")
+           (env . (("DOOMDIR" . "/bisos/blee/dooms/doom-base-blee3")))))
+#+end_example
+
+** Related blee files
+
+|--------------------------------------------+--------------------------------------------|
+| bin/blee                                   | vis_run, all emacsProfiles*/chemacs2* fns  |
+| bin/bleeLib.sh                             | doomProfilePrep (+JUNKYARD twin), getEmacs*|
+| bin/bleeCommonAction.sh                    | vis_chemacsProfilesNames                   |
+| bin/bleeCommonAction.el                    | chemacs-profiles-names-list                |
+| bin/oldBlee                                | legacy duplicate of all of it              |
+| ~/.emacs.d                                 | chemacs2 checkout + non-chemacs content    |
+| ~/.emacs-profiles.el                       | generated per run; delete                  |
+| /bisos/panels/blee-core/blee-boot/_nodeBase_/fullUsagePanel-en.org | <<chemacs-obsolescence>>, <<multi-emacs-coexistence>>; NOT git-tracked |
+|--------------------------------------------+--------------------------------------------|
+
+# Local Variables:
+# eval: (setq-local toc-org-max-depth 4)
+# End:
