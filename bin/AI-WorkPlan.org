@@ -89,6 +89,56 @@ property of the binary but is equally absent from emacs-30 here, so not a regres
 SCHEDULED: <2026-09-06 Sun 11:24>
 Get rid of old ubuntu history. Focus on Deb 12+ Emacs 28+
 ----- AI Results: ------
+
+PARTIALLY DONE <2026-09-07>. All EIGHT carry-over items from [[1.1]] are resolved, plus
+several beyond them. The ORIGINAL 1.2 ask --- deleting the old ubuntu/Deb 9/10/11 history
+--- is NOT done and is what remains.
+
+*** DONE --- the eight from [[1.1]]
+1. AOT :: buildConfigOptions now =--with-native-compilation=aot= for all modern versions.
+   A DELIBERATE DIVERGENCE from Debian (which uses bare), because BISOS installs one emacs
+   into a SHARED /usr/local where every account would otherwise re-JIT the same ~1550 files.
+   Reasoning is recorded at the configure call site.
+2. Parallel make :: =make -j$( nproc ) bootstrap=.
+3. xwidgets/webkit :: libwebkit2gtk-*-dev REMOVED from Deb 12 and 13. Policy parallels
+   Debian, whose own emacs-gtk enables cairo/gtk3/harfbuzz but NOT xwidgets. Recorded as
+   =<<xwidgetsPolicy>>= in the script. eww covers in-buffer browsing.
+4. tree-sitter :: pinned to tag v0.27.0, and the clone made idempotent (it used to
+   re-clone on EVERY build, fail against the existing dir, then silently proceed).
+5. postInstall idempotency :: guard added; reports "already done" instead of failing.
+6. Dead code removed.
+7. Legacy naming :: vis_srcEnvSetup_emacs27 -> vis_srcEnvSetup_debianDeps (it dispatches
+   on DEBIAN GENERATION, never on emacs version). Old name kept as a thin alias.
+8. selinux :: libselinux1-dev ADDED. Debian's own emacs has LIBSELINUX and the dep was
+   already installed. The Debian-parallel policy REVERSED the earlier recommendation here.
+
+*** DONE --- beyond the eight
+- emacs sources are now RELEASED TAGS, not branch tips. srcPkgSpecPrep_emacs31_git ->
+  emacs-31.1; emacs30 -> emacs-30.2. Branch tips are opt-in via a new =branch=
+  srcObtainForm. The old behaviour built 31.1.50 == a post-release DEVELOPMENT snapshot.
+  emacs29 already did this correctly; 30 and 31 were the deviations.
+- NEW SELECTOR =emacsNext= :: tracks emacs MASTER for testing latest features. Its version
+  is not fixed (master reports 32.0.50 and rolls), so emacsVersionOfSelector derives it
+  from the obtained tree's configure.ac. Its obtain is clone-or-update, since a daily
+  target must refresh rather than fail. Wired through all stages and the examples menu.
+- mailutils explicitly declined (Debian passes it; we do not want it) --- recorded so it
+  is not "helpfully" added later in the name of matching Debian.
+
+*** REMAINING for 1.2
+- Delete the pre-Deb-12 generation blocks (9, 10, 11, 1604, 1804, 2004) in
+  vis_srcEnvSetup_debianDeps, and the vis_srcEnvSetup_2[456] / vis_srcBuild_2[456]
+  legacy functions. THIS IS THE ORIGINAL ASK.
+- =apt-get -y build-dep emacs= FAILS on modern Debian: sources are =Types: deb= only,
+  no deb-src. Verified failing here (exit 100). It is masked on this node because the
+  packages are already present; a FROM-SCRATCH Deb 13 build would fail confusingly far
+  downstream. Either add a deb-src precondition check that fails immediately with the
+  fix, or replace build-dep with an explicit package list.
+- Stale /usr/local/lib/libtree-sitter.so.0.28 from the old nightly build should be
+  removed; the pinned build installs 0.27.0 over it, a DOWNGRADE, and the .so.0.28 may
+  linger and shadow.
+- emacs30/31 version strings change with the tag switch (31.1.50 -> 31.1), so their
+  emacsVers/ dirs change and doom must be rebuilt under each. doomPinTable keys on
+  MAJOR, so the doom pins carry over untouched.
 ** -
 
 * Stage 2: Understand and Improve /bisos/panels/blee-core/blee-boot/_nodeBase_/fullUsagePanel-en.org
@@ -303,17 +353,124 @@ first pass report 78 consumers for env when the real count from bin/ is two scri
   consumer. Retiring blee1 drops env, all four extPkgs links, bin/oldBlee and bleeLib.sh's
   JUNKYARD doomProfilePrepOld together.
 
-** TODO [#C] <<3.2>> Build doom-blee for emacs-31 :aiAndMe:
+** DONE [#C] <<3.2>> Build doom-blee for emacs-31 :aiAndMe:
+CLOSED: [2026-09-07 Mon]
 SCHEDULED: <2026-09-06 Sun 11:24>
 Outline needed changes and confirm with me.
 Make needed modifications to relevant scripts.
 Don't run the build scripts. Ask me to run them.
+----- AI Results: ------
+
+SUMMARY: doom-blee builds AND RUNS on emacs 31.1.50. Confirmed by the user running it
+and using its magit to commit. 198 straight packages, build 5m22s.
+
+*** THE BLOCKER FOUND AND FIXED --- there was no coexistence
+doomFrameworkBase was a SINGLE shared doomemacs clone that each build git-reset in
+place, so emacs28-pinned and emacs31-latest could not exist at once --- last builder won.
+Two further defects in the same code: the reset ran AFTER the cp, so a pin only took
+effect on the FOLLOWING build; and version detection used bare =emacs --version= (the
+SYS emacs) rather than ${emacsExec}, so =-p emacs=31= took the emacs28 branch.
+*** WHAT CHANGED (bleeLib.sh, bleeDoomsManage.sh)
+- doomFrameworkBase is now PER EMACS MAJOR: dooms/doomemacs-<major>, with a fallback to
+  the historic shared clone so emacs 28/29/30 were unaffected on landing.
+- doomPinTable + doomPinForEmacsMajor + doomPinDescribe added to bleeLib.sh.
+- New IIF: =bleeDoomsManage.sh -p emacs=<N> -i doomFrameworkPrep=.
+- Version detection fixed to use ${emacsExec} and match the major precisely.
+- =cp -r ${doomFrameworkBase}/*= -> =/.= --- the glob skipped DOTFILES. Current doom
+  added =.doom= (the file doom-version reads; Dec-2023 doom had =.doomrc= instead), so
+  it was silently omitted and the build died. This was a PRE-EXISTING defect that would
+  equally break emacs 29/30 against current doom.
+*** PROVEN
+emacs 28.2 and 31.1.50 built side by side from independent doom clones; the 28.2 tree
+was verified untouched by mtime scan while 31 rebuilt.
+*** Diagrams of the whole arrangement: <<diagrams>> in the blee-boot panel.
+** -
+
+* Design Documents (in this directory, git-tracked)
+
+Two detailed implementation plans were written <2026-09-07>. Both are SELF-CONTAINED ---
+each is written so a fresh Claude can implement from that document alone. Neither is
+implemented. Read the document before touching the area it covers.
+
+|-------------------------------------+--------------------------------------------------|
+| [[file:bleeDoomsManage-fullyPinned.org][bleeDoomsManage-fullyPinned.org]]      | Pin straight.el + the 6 straight RECIPE          |
+|                                     | REPOSITORIES. Two-stage: capture from a minimal  |
+|                                     | pure-doom install, then pre-seed before build.   |
+|                                     | *Prerequisite for [[4.1]]/[[4.2]] to mean anything.*      |
+|-------------------------------------+--------------------------------------------------|
+| [[file:bleeDoomsManage-noChemacs.org][bleeDoomsManage-noChemacs.org]]       | Retire chemacs2 in favour of --init-directory.   |
+|                                     | GATED on emacs-28 retirement (--init-directory   |
+|                                     | is emacs 29+). Complete inventory of every       |
+|                                     | chemacs touchpoint. Cleanup, not a fix.          |
+|-------------------------------------+--------------------------------------------------|
+
+* Stage 3b: Deferred work surfaced while doing Stage 3
+
+* Stage 3b TODOs
+** +
+** TODO [#A] <<3b.1>> Fix opDo/lpDo exit-code propagation :aiAndMe:
+A FAILED doom build reports =EXIT=0=. Observed twice <2026-09-06/07>: once when the build
+died on a missing =.doom= file, once when it built cleanly and then could not run.
+=lpDo eval stdbuf ... doom --force install= does not propagate doom's status.
+
+*This is the highest-priority correctness item in the file.* Stage 4 is a REGRESSION
+REBUILD goal; an automated rebuild that scores a failed build as a pass cannot regress
+against anything. Not fixed --- it has its own blast radius across every script using
+opDo/lpDo, so it wants a deliberate pass.
+----- AI Results: ------
+
+** TODO [#A] <<3b.2>> Pin straight.el and the 6 recipe repositories :aiAndMe:
+See [[file:bleeDoomsManage-fullyPinned.org][bleeDoomsManage-fullyPinned.org]] for the full design. Summary of WHY:
+
+Pinning doom is NECESSARY BUT NOT SUFFICIENT. straight's recipe repositories are a
+separate floating upstream, re-cloned at HEAD on every reBuild. This is not theoretical:
+- emacs28's Dec-2023 doom pin is no longer BUILDABLE, because current MELPA deleted the
+  standalone =git-commit= recipe that doom declares.
+- Two blee builds on the SAME DAY, hours apart, resolved to DIFFERENT melpa commits
+  (4d5cfe8f vs 0a3b14b2).
+straight.el is worse than unpinned --- doom tracks it by BRANCH ("develop").
+
+MODEL, do not get this wrong: SUBSTRATE (emacs, tree-sitter, doom, straight, recipe
+repos) is stationary; PAYLOAD (blee's own ~31 packages in doom-base-blee3/packages.el)
+DELIBERATELY ROLLS --- it is the thing being regression tested. Do NOT pin blee's packages.
+----- AI Results: ------
+
+** TODO [#C] <<3b.3>> Decide emacs-28's future :aiAndMe:
+DEFERRED by the user <2026-09-07>: "let me use blee-31 for a while and make sure it is
+all good. It is too soon to actually retire."
+
+emacs28 + doom is a DEAD END --- see =<<emacsVersionSupport>>= in the blee-boot panel for
+the evidence. Before 2024-09 doom runs on 28 but cannot resolve against today's MELPA;
+after 2024-09 it needs Emacs 29 APIs. Both were TESTED, not assumed.
+The 28.2 doom run base EXISTS but CANNOT RUN; left in place deliberately and documented.
+Options recorded: restore the 2023 world via recipe pinning; keep 28 on pure-blee only;
+or retire 28 (which is the gate for [[file:bleeDoomsManage-noChemacs.org][noChemacs]]).
+----- AI Results: ------
+
+** TODO [#C] <<3b.4>> Investigate remaining blee-31 slowness :aiAndMe:
+The gc-cons-threshold bug is FIXED (see =<<gcThresholdBug>>= in the panel; blee was
+re-disabling GC after doom had carefully re-enabled it). blee-31 is much faster but the
+user reports it is still slower than a working blee-28 on another machine.
+
+Confounds to control for: that blee-28 is on DIFFERENT HARDWARE, and =emacs -q= is not a
+fair baseline (it loads 0 packages vs blee's 198). Measured here: the emacs-31 and
+emacs-28 BINARIES are equally fast (78ms vs 80ms), so it is not the binary.
+Next step is the same-machine ladder --- =emacs-31 -Q= vs =blee -i run blee3= (pure-blee,
+no doom) vs =blee -i run doom-blee3= --- then =M-x profiler-start=.
+Candidates measured but not concluded: native comp is only ~41% complete in the run base
+(1480 .elc vs 606 .eln); lsp-mode; per-redisplay UI packages. Nerd fonts RULED OUT.
 ----- AI Results: ------
 ** -
 
 * Stage 4: Create latestEmacsBlee as a Collective CBM
 
 Goal: So that it can be subjected to regression rebuild
+
+NOTE <2026-09-07>: [[3b.1]] and [[3b.2]] are effectively PREREQUISITES for this stage.
+A regression rebuild needs (a) a build whose failure is detectable --- see [[3b.1]], the
+exit code currently lies --- and (b) a stationary substrate to regress against --- see
+[[3b.2]]. Also note that a regression check must LAUNCH, not merely build: =doom install=
+is noninteractive and cannot detect a whole class of breakage.
 
 * Stage 4 TODOs
 ** +

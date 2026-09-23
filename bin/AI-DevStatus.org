@@ -16,7 +16,123 @@ prompted to update this document.
 
 Companion docs: [[file:][]] (agent guidance / layering), [[file:README.org][README.org]] (overview).
 
+* STATE AS OF <2026-09-07 Mon>
 
+** What this repo is
+
+=/bisos/blee/bin= --- the shell + elisp tooling that builds and provisions *Blee*, the
+BISOS Emacs environment. Two principal scripts:
+
+|-----------------------------+------------------------------------------------------|
+| =lcaEmacsSrcBinsPrep.sh=    | builds emacs (and tree-sitter) from source into /usr/local |
+| =bleeDoomsManage.sh=        | builds doom-blee run bases per emacs version         |
+| =blee=                      | the launcher (=blee -i run <profile>=)               |
+| =bleeLib.sh=                | shared: version resolution, doomProfilePrep, doomPinTable |
+|-----------------------------+------------------------------------------------------|
+
+** Working state --- what is proven
+
+- *emacs 31.1.50 builds and runs.* native-comp + tree-sitter verified.
+- *doom-blee builds AND RUNS on emacs 31.* 198 packages, ~5m20s. The user has used it
+  in anger, including driving magit to commit.
+- *Multiple emacs versions coexist.* emacs 28.2 and 31.1.50 were built side by side from
+  INDEPENDENT doom clones, with the 28.2 tree verified untouched while 31 rebuilt.
+  This was impossible before <2026-09-07> --- there was one shared doom clone.
+- *emacs 28 + doom is a dead end.* Not a guess; both directions were tested. Its run
+  base exists but CANNOT RUN, and is left in place deliberately.
+
+** WHERE THE REAL RECORDS LIVE --- read this before assuming this file is complete
+
+Per the "Documentation Outside The Import Chain" rule in AI-WORKFLOW.org, these are
+pointers. The authoritative content is NOT in the CLAUDE.md import chain and a fresh
+session will not load it.
+
+*** The blee-boot panel --- *NOT GIT-TRACKED*
+: /bisos/panels/blee-core/blee-boot/_nodeBase_/fullUsagePanel-en.org
+: truename: /bisos/git/auth/bxRepos/blee-binders/blee-core/blee-boot/_nodeBase_/...
+
+*In the blee-binders repo the entire blee-core/ tree is untracked.* Edits there have NO
+REVERT PATH. Back it up before touching it. Whether blee-binders should track these
+panels is an open question worth deciding.
+
+It is also the documentation of record for =boot-blee.el=, which links to it by anchor.
+Key anchors:
+|---------------------------+----------------------------------------------------------|
+| =<<diagrams>>=            | FIVE ASCII diagrams. Read first for orientation.         |
+| =<<gcThresholdBug>>=      | the GC bug and its fix                                   |
+| =<<emacsVersionSupport>>= | why emacs28+doom is a dead end, with the tested evidence |
+| =<<recipeRepoPinning>>=   | what is pinned, what floats, known-good shas             |
+| =<<multi-emacs-coexistence>>= | how several emacs versions share one profiles file   |
+| =<<chemacs-obsolescence>>=| the plan to retire chemacs                               |
+| =<<obsoleted-links>>=     | symlink survey; 4 marked deletable, nothing deleted      |
+|---------------------------+----------------------------------------------------------|
+
+*** Design documents --- git-tracked, in this directory
+: bleeDoomsManage-fullyPinned.org   pin straight + the 6 recipe repos (prereq for Stage 4)
+: bleeDoomsManage-noChemacs.org     retire chemacs; GATED on emacs-28 retirement
+Both are self-contained: written so a fresh Claude can implement from the document alone.
+
+** KNOWN DEFECTS --- unfixed
+
+*** opDo/lpDo do not propagate exit codes  (HIGHEST PRIORITY)
+A failed doom build reports =EXIT=0=. Observed twice. *Do not trust the shell exit code
+of any build in these scripts --- read the log.* This directly undermines Stage 4.
+
+*** A build can succeed and be unusable
+doom's floors are =(if noninteractive 27 29)= --- the CLI accepts emacs 27.1+, interactive
+doom needs 29.1+. =doom install= is noninteractive BY DEFINITION, so it cannot detect the
+interactive requirement. Any regression check must LAUNCH, not just build.
+
+*** The substrate is only partly pinned
+emacs (release tag), tree-sitter (release tag) and doom (commit, doomPinTable) are pinned.
+straight.el (tracks BRANCH "develop") and the 6 recipe repos are NOT. Evidence this
+matters: two builds the SAME DAY resolved to different melpa commits.
+
+*** apt-get build-dep emacs fails on modern Debian
+Sources are =Types: deb= only, no deb-src. Verified failing here (exit 100). Masked on
+this node because the packages are already present. *A from-scratch Deb 13 build will
+fail confusingly far downstream.*
+
+** DESIGN DECISIONS worth not re-litigating
+
+1. *Pin things that make releases by hardcoded TAG at the point of use; pin things that
+   make no releases by COMMIT in a table.* emacs and tree-sitter get tags; doom gets
+   doomPinTable. A table for emacs would be an indirection whose key is the name of the
+   function doing the lookup.
+2. *SUBSTRATE stationary, PAYLOAD rolling.* blee's own ~31 packages in
+   doom-base-blee3/packages.el are DELIBERATELY unpinned --- they are what regression
+   testing tests. Do not "fix" their missing =:pin=.
+3. *Blee/BISOS policy parallels Debian's* --- with divergences recorded where they exist:
+   xwidgets OFF (as Debian), selinux ON (as Debian), mailutils OFF (Debian has it),
+   native-comp AOT ON (Debian uses bare --- diverged because BISOS shares /usr/local
+   across accounts).
+4. *"Unreferenced" is not "obsolete".* =envsShare= has no path references by design; it
+   declares that numbered envs (env, env3, ...) share parts. =var= has none either but is
+   load-bearing (emacsVers -> var/emacsVers is RELATIVE).
+
+** GOTCHAS for whoever works here next
+
+1. =bash -n= DOES NOT WORK on these scripts --- COMEEGA org markup makes it fail at ~line
+   33 even on UNMODIFIED files. Extract functions with awk and check those.
+2. =inBaseDirDo= WORD-SPLITS its arguments. Never pass a quoted string with spaces.
+3. =bleeLib.sh= has =doomProfilePrep= AND =doomProfilePrepOld= under a
+   =########## JUNKYARD ############= banner (used only by =bin/oldBlee=). Edit the LIVE
+   one --- live uses =doom-run-*=, old uses =doom-main-*=.
+4. =-p emacs== takes a SELECTOR, not a version. =sys=, =0= and =<N>= all resolve through
+   the BINARY. On a node whose sys emacs is 28.2, =-p emacs=sys= yields 28.2 while
+   =-p emacs=28= FAILS. Always key on the DERIVED version.
+5. =doomDirBase= is SHARED across all emacs versions and rewritten twice per build by
+   =switchInitTo=. *Builds must be serialised.*
+6. Builds take ~6 minutes. =-i reBuild= starts with =rm -r -f ${doomRunBase}=.
+
+** UNCOMMITTED / UNTRACKED at time of writing
+
+- =blee= repo: script changes, this file, AI-WorkPlan.org, both design docs, and the
+  =dooms/doomemacs-{28,31}= symlinks (untracked --- their siblings ARE tracked).
+- =env3= repo: the boot-blee.el GC fix.
+- =defaults= repo: AI-WORKFLOW.org gains a "Documentation Outside The Import Chain"
+  section (shared by 39 repos via symlink).
+- =blee-binders=: the panel --- untracked tree, no revert path.
 
 # Local Variables:
 # eval: (setq-local toc-org-max-depth 4)
