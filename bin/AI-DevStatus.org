@@ -72,6 +72,12 @@ Key anchors:
 : bleeDoomsManage-noChemacs.org     retire chemacs; GATED on emacs-28 retirement
 Both are self-contained: written so a fresh Claude can implement from the document alone.
 
+*** bx-dblock from outside Emacs --- recorded in blee/vscode-claude
+2026-11-01: =bx-dblock -p emacsSocket=<path or name>= updates dblocks through that Emacs, for a
+caller outside Emacs (Claude); unset, unchanged. =vis_thisEmacsClient= (bleeLib.sh) matches the
+emacsclient to the Emacs on that socket. With it, blee/env3 =org-dblock-update-file-bx= was made
+safe and reports a result. Plan, results, tests: blee/vscode-claude AI-WorkPlan.org 6.2.
+
 ** KNOWN DEFECTS --- unfixed
 
 *** opDo/lpDo do not propagate exit codes  (HIGHEST PRIORITY)

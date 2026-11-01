@@ -110,10 +110,31 @@ _EOF_
 
 function vis_thisEmacsClient {
     function describeF {  cat  << _EOF_
-
+The emacsclient of this Emacs: the one this shell runs in.
+With the parameter emacsSocket (a socket path, or a name under /run/user/<uid>/emacs/ or
+/tmp/emacs<uid>/), exactly that socket, for a caller outside Emacs; nothing if it is not one.
 _EOF_
   }
     EH_assert [[ $# -eq 0 ]]
+
+    if [ -n "${emacsSocket:-}" ] ; then
+        local givenSocket="${emacsSocket}"
+        if [[ "${givenSocket}" != */* ]] ; then
+            givenSocket=$( ls -1 /run/user/$(id -u)/emacs/${emacsSocket} /tmp/emacs$(id -u)/${emacsSocket} 2> /dev/null | head -1 )
+        fi
+        if [ ! -S "${givenSocket}" ] ; then
+            EH_problem "emacsSocket=${emacsSocket} is not a socket"
+            return 1
+        fi
+        # The emacsclient matching the Emacs listening on that socket, not the one around this shell.
+        local G_emacsServerPid=$( ss -xlpn 2> /dev/null | grep -F " ${givenSocket} " | sed -n -e 's/.*pid=\([0-9]*\).*/\1/p' | head -1 )
+        if [ -z "${G_emacsServerPid}" ] ; then
+            EH_problem "No Emacs is listening on ${givenSocket}"
+            return 1
+        fi
+        echo "$(vis_emacsClientMatching) --socket-name=${givenSocket}"
+        return 0
+    fi
 
     local emacsServerSocket=$(vis_emacsServerSocketFromEnv)
     if [ -z "${emacsServerSocket}" ] ; then

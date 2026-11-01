@@ -73,6 +73,7 @@ _CommentEnd_
 # PRE parameters
 
 baseDir=""
+emacsSocket=""   # -p emacsSocket=<path or name>: update through that Emacs, from outside it
 
 function G_postParamHook {
      return 0
@@ -100,6 +101,7 @@ $( examplesSeperatorChapter "ACTIONS: Update (Expand)" )
 ${G_myName} ${extraInfo} -i dblockDirsAll oneDirectory
 ${G_myName} ${extraInfo} -i dblockUpdateOneFileOrIgnore oneFile
 ${G_myName} ${extraInfo} -i dblockUpdateFiles file1 fileN
+${G_myName} ${extraInfo} -p emacsSocket=/tmp/emacs$(id -u)/server -i dblockUpdateFiles file1 fileN   # from outside Emacs
 find  . -type f -print | ${G_myName} ${extraInfo} -i dblockUpdateFiles
 find -L . -type f -print | grep '/lcntProc.sh$' | ${G_myName} ${extraInfo} -i dblockUpdateFiles
 $( examplesSeperatorChapter "ACTIONS: Blank (UnExpand)" )
@@ -351,6 +353,10 @@ _EOF_
 
     typeset thisOne="$1"
     local thisEmacsClient=$( vis_thisEmacsClient )
+    if [ -z "${thisEmacsClient}" ] ; then
+        EH_problem "No emacsclient -- ${thisOne} Skipped"
+        lpReturn 101
+    fi
 
     if [ ! -f "${thisOne}" ] ; then
         EH_problem "Missing ${thisOne} -- Skipped"
