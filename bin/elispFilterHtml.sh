@@ -24,13 +24,13 @@ __author__="
 
 ####+BEGIN: bx:bsip:bash:seed-spec :types "seedElisp.sh"
 SEED="
-*  /[dblock]/ /Seed/ :: [[file:/bisos/core/bsip/bin/seedElisp.sh]] | 
+*  /[dblock]/ /Seed/ :: [[file:/bisos/blee/bin/seedElisp.sh]] | 
 "
 FILE="
 *  /This File/ :: /bisos/core/bsip/bin/elispFilterHtml.sh 
 "
 if [ "${loadFiles}" == "" ] ; then
-    /bisos/core/bsip/bin/seedElisp.sh -l $0 "$@" 
+    /bisos/blee/bin/seedElisp.sh -l $0 "$@"
     exit $?
 fi
 ####+END:
