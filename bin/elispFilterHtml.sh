@@ -22,20 +22,21 @@ __author__="
 * Authors: Mohsen BANAN, http://mohsen.banan.1.byname.net/contact"
 ####+END:
 
-####+BEGIN: bx:bsip:bash:seed-spec :types "seedElisp.sh"
+####+BEGINNOT: bx:bsip:bash:seed-spec :types "seedElisp.sh"
 SEED="
-*  /[dblock]/ /Seed/ :: [[file:/bisos/blee/bin/seedElisp.sh]] | 
+*  /[dblock]/ /Seed/ :: [[file:/bisos/core/bsip/bin/seedElisp.sh]] | 
 "
 FILE="
-*  /This File/ :: /bisos/core/bsip/bin/elispFilterHtml.sh 
+*  /This File/ :: /bisos/git/auth/bxRepos/bisos/blee/bin/elispFilterHtml.sh 
 "
 if [ "${loadFiles}" == "" ] ; then
-    /bisos/blee/bin/seedElisp.sh -l $0 "$@"
+    /bisos/blee/bin/seedElisp.sh -l $0 "$@" 
     exit $?
 fi
 ####+END:
 
-elispScriptFile="${opBinBase}/elispFilterHtml.el"
+# elispScriptFile="${opBleeBinBase}/elispFilterHtml.el"
+elispScriptFile="/bisos/blee/bin/elispFilterHtml.el"
 
 #
 # See Help in seedElisp.sh 
@@ -175,7 +176,7 @@ function vis_inLineCss {
   EH_assert [[ $# -eq 1 ]]
   fileBaseName=$1
 
-  elispScriptFile="${opBinBase}/elispFilterHtml.el"
+  # elispScriptFile="${opBinBase}/elispFilterHtml.el"
 
   #if [[ ! -f ${elispScriptFile} ]] ; then 
     #vis_outputScript > ${elispScriptFile}
@@ -193,7 +194,7 @@ function vis_heveaPlone3Fixups {
   EH_assert [[ $# -eq 1 ]]
   fileBaseName=$1
 
-  elispScriptFile="${opBinBase}/elispFilterHtml.el"
+  # elispScriptFile="${opBinBase}/elispFilterHtml.el"
 
   #if [[ ! -f ${elispScriptFile} ]] ; then 
     #vis_outputScript > ${elispScriptFile}
@@ -211,7 +212,7 @@ function vis_deTitle {
   EH_assert [[ $# -eq 1 ]]
   inFileName=$1
 
-  elispScriptFile="${opBinBase}/elispFilterHtml.el"
+  # elispScriptFile="${opBinBase}/elispFilterHtml.el"
 
   opDo ${G_myFullName} -v -n showRun  -p el="${elispScriptFile}" -p exec=mainDeTitle -p inFile="${inFileName}" -p outFile="/dev/null" -i emacs
 }
@@ -220,7 +221,7 @@ function vis_deTitleCompletely {
   EH_assert [[ $# -eq 1 ]]
   inFileName=$1
 
-  elispScriptFile="${opBinBase}/elispFilterHtml.el"
+  # elispScriptFile="${opBinBase}/elispFilterHtml.el"
 
   opDo ${G_myFullName} -v -n showRun -p el="${elispScriptFile}" -p exec=mainDeTitleCompletely -p inFile="${inFileName}" -p outFile="/dev/null" -i emacs
 }

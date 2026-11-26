@@ -2087,23 +2087,35 @@ _EOF_
         return 101
     fi
 
-    vis_setAsDefaultSudo ${emacsCmndEndPath}
+    # The emacsclient of this same build: postInstall renamed it emacsclient-<fullVer>, beside
+    # emacs-<fullVer>. Not bleeclient emacsClientMatchingSet: that one takes the version from
+    # the running Emacs server, and with none (a fresh install, a container) it took the parent
+    # program and linked emacsclient to /usr/bin/xfce4-terminal or /usr/bin/bash.
+    local emacsClientEndPath=$(dirname ${emacsCmndEndPath})/$(basename ${emacsCmndEndPath} | sed -e 's/^emacs-/emacsclient-/')
 
-    lpDo bleeclient -h -v -n showRun -i emacsClientMatchingSet
+    if [ ! -f "${emacsClientEndPath}" ] ; then
+        EH_problem "Missing ${emacsClientEndPath}"
+        return 101
+    fi
+
+    vis_setAsDefaultSudo ${emacsCmndEndPath} ${emacsClientEndPath}
 }
 
 function vis_setAsDefaultSudo {
     G_funcEntry
     function describeF {  cat  << _EOF_
-Based on emacsServer set emacsclient to point to the same version.
+Make /usr/local/bin/emacs and /usr/local/bin/emacsclient point to the given emacs and emacsclient.
 _EOF_
   }
-    EH_assert [[ $# -eq 1 ]]
+    EH_assert [[ $# -eq 2 ]]
     local emacsCmndEndPath="$1"
+    local emacsClientEndPath="$2"
 
     if vis_reRunAsRoot ${G_thisFunc} $@ ; then lpReturn ${globalReRunRetVal}; fi;
     lpDo FN_fileSymlinkRemoveIfThere /usr/local/bin/emacs
     lpDo FN_fileSymlinkUpdate ${emacsCmndEndPath} /usr/local/bin/emacs
+    lpDo FN_fileSymlinkRemoveIfThere /usr/local/bin/emacsclient
+    lpDo FN_fileSymlinkUpdate ${emacsClientEndPath} /usr/local/bin/emacsclient
 }
 
 
